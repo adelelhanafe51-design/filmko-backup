@@ -1,0 +1,80 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    // حساب الإدارة الوحيد (Email/Password في Firebase Auth)
+    function isAdmin() {
+      return signedIn() && request.auth.token.get('email', '') == 'admin@filmko.app';
+    }
+
+    match /titles/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+      match /episodes/{eid} {
+        allow read: if true;
+        allow write: if isAdmin();
+      }
+    }
+
+    match /config/{doc} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // مفاتيح خاصة (مثل TMDB) — للمدير فقط
+    match /secrets/{doc} {
+      allow read, write: if isAdmin();
+    }
+
+    // نسخ احتياطية وسجل قسم "التواصل وربط" — للمدير فقط
+    match /hub/{doc} {
+      allow read, write: if isAdmin();
+    }
+
+    match /notifications/{id} {
+      allow read, create: if isAdmin();
+    }
+
+    match /reports/{id} {
+      allow create: if signedIn()
+        && request.resource.data.status == 'new'
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.reason is string
+        && request.resource.data.reason.size() < 200;
+      allow read, update, delete: if isAdmin();
+    }
+
+    match /users/{uid} {
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.get('banned', false) == false;
+      allow read: if isAdmin() || (signedIn() && request.auth.uid == uid);
+      // المستخدم لا يستطيع تغيير حالة الحظر عن نفسه
+      allow update: if isAdmin() || (signedIn() && request.auth.uid == uid
+        && request.resource.data.get('banned', false) == resource.data.get('banned', false));
+      allow delete: if isAdmin();
+    }
+
+    // مفاتيح الفيديو والمرايا: القراءة للمسجّلين فقط، الكتابة للإدارة
+    match /vkeys/{doc} { allow read: if signedIn(); allow write: if isAdmin(); }
+    match /vmirrors/{doc} { allow read: if signedIn(); allow write: if isAdmin(); }
+    match /announce/{doc} { allow read: if true; allow write: if isAdmin(); }
+
+    match /chat/{id} {
+      allow create: if signedIn() && request.resource.data.get('uid', '') == request.auth.uid;
+      allow read, update, delete: if isAdmin();
+    }
+    match /cm/{uid} {
+      allow read: if isAdmin() || (signedIn() && request.auth.uid == uid);
+      allow write: if isAdmin();
+    }
+    match /stats/{doc} {
+      allow read: if isAdmin();
+      allow create, update: if signedIn();
+    }
+    match /users/{uid}/activity/{id} {
+      allow create, update: if signedIn() && request.auth.uid == uid;
+      allow read, delete: if isAdmin();
+    }
+  }
+}
