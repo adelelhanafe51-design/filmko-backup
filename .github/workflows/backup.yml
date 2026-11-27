@@ -1,0 +1,55 @@
+name: Filmko cloud backup
+on:
+  schedule:
+    - cron: "17 */6 * * *"   # كل 6 ساعات (UTC)
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "رفع نسخة جديدة حتى لو مفيش تغيير"
+        required: false
+        default: "false"
+permissions:
+  contents: write
+concurrency:
+  group: filmko-backup
+  cancel-in-progress: false
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: npm install --no-audit --no-fund
+      - name: Publish and verify Firestore rules
+        run: node bk_rules.js
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          ALT_FIREBASE_SERVICE_ACCOUNT: ${{ secrets.ALT_FIREBASE_SERVICE_ACCOUNT }}
+        continue-on-error: true
+      - name: Backup (encrypted)
+        id: bk
+        run: node backup.js
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+          EXTRA_GITHUB_REPOS: ${{ secrets.EXTRA_GITHUB_REPOS }}
+          EXTRA_GITHUB_TOKEN: ${{ secrets.EXTRA_GITHUB_TOKEN }}
+          GITLAB_PROJECT: ${{ secrets.GITLAB_PROJECT }}
+          GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
+          ALT_FIREBASE_SERVICE_ACCOUNT: ${{ secrets.ALT_FIREBASE_SERVICE_ACCOUNT }}
+          FORCE: ${{ github.event.inputs.force }}
+        continue-on-error: true
+      # نكوميت النتيجة (حتى لو فشلت: status.json فيه السبب) عشان التطبيق يراقب، والمستودع يفضل نشط فالجدولة ما تتوقفش
+      - name: Commit result
+        run: |
+          git config user.name "filmko-backup"
+          git config user.email "backup@users.noreply.github.com"
+          git add -A backups
+          git diff --cached --quiet || git commit -m "backup $(date -u +%F-%H%M)"
+          git push
+      # لو النسخة فشلت: الـ workflow يتعلّم فاشل، وGitHub يبعتلك إيميل تلقائي (Settings ← Notifications ← Actions)
+      - name: Fail if backup failed
+        if: steps.bk.outcome == 'failure'
+        run: exit 1
