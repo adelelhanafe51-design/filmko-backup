@@ -76,18 +76,5 @@ service cloud.firestore {
       allow create, update: if signedIn() && request.auth.uid == uid;
       allow read, delete: if isAdmin();
     }
-
-    // دعم الادمن (للمدير فقط). الذاكرة بإضافة فقط: مفيش تعديل ولا حذف من التطبيق
-    match /adminsupport/{doc} { allow read, write: if isAdmin(); }
-    match /adminsupport/{doc}/msgs/{id} { allow read, create, delete: if isAdmin(); }
-    match /adminsupport/{doc}/mem/{id} { allow read, create: if isAdmin(); }
-    // حالة خط الأنابيب وطابور السيرفر (بتتكتب من السيرفر، والمدير يقرا)
-    match /pjstatus/{id} { allow read: if isAdmin(); }
-    match /pqueue/{id} { allow read, delete: if isAdmin(); }
-    // ملفات الممثلين (بتتكتب من السيرفر، والكل يقرا)
-    match /actors/{id} { allow read: if true; allow write: if false; }
-    // الحارس السحابي: بيكتب من السيرفر (حساب الخدمة بيتخطّى القواعد)، والمدير يقرا بس. السجل بإضافة فقط
-    match /sysguard/{doc} { allow read: if isAdmin(); allow write: if false; }
-    match /sysguard_log/{id} { allow read: if isAdmin(); allow write: if false; }
   }
 }
