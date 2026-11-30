@@ -47,11 +47,13 @@ service cloud.firestore {
 
     match /users/{uid} {
       allow create: if signedIn() && request.auth.uid == uid
-        && request.resource.data.get('banned', false) == false;
+        && request.resource.data.get('banned', false) == false
+        && request.resource.data.get('chatBanned', false) == false;
       allow read: if isAdmin() || (signedIn() && request.auth.uid == uid);
       // المستخدم لا يستطيع تغيير حالة الحظر عن نفسه
       allow update: if isAdmin() || (signedIn() && request.auth.uid == uid
-        && request.resource.data.get('banned', false) == resource.data.get('banned', false));
+        && request.resource.data.get('banned', false) == resource.data.get('banned', false)
+        && request.resource.data.get('chatBanned', false) == resource.data.get('chatBanned', false));
       allow delete: if isAdmin();
     }
 
@@ -61,7 +63,8 @@ service cloud.firestore {
     match /announce/{doc} { allow read: if true; allow write: if isAdmin(); }
 
     match /chat/{id} {
-      allow create: if signedIn() && request.resource.data.get('uid', '') == request.auth.uid;
+      allow create: if signedIn() && request.resource.data.get('uid', '') == request.auth.uid
+        && !(exists(/databases/$(database)/documents/users/$(request.auth.uid)) && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('chatBanned', false) == true);
       allow read, update, delete: if isAdmin();
     }
     match /cm/{uid} {
