@@ -86,5 +86,8 @@ service cloud.firestore {
     match /pqueue/{id} { allow read, delete: if isAdmin(); }
     // ملفات الممثلين (بتتكتب من السيرفر، والكل يقرا)
     match /actors/{id} { allow read: if true; allow write: if false; }
+    // الحارس السحابي: بيكتب من السيرفر (حساب الخدمة بيتخطّى القواعد)، والمدير يقرا بس. السجل بإضافة فقط
+    match /sysguard/{doc} { allow read: if isAdmin(); allow write: if false; }
+    match /sysguard_log/{id} { allow read: if isAdmin(); allow write: if false; }
   }
 }
