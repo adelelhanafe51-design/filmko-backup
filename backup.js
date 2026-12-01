@@ -48,6 +48,65 @@ async function pushGitlab(project, token, name, content) {
   if (!r.ok) throw new Error(`GitLab ${project}: ${r.status}`);
 }
 
+// ---- تليجرام: القناة هي المخزن الأساسي. كل جزء مستند مستقل، والمرجع tg://<chat>/m:<manifest id>.
+// ممكن أكتر من بوت وقناة: TG_BOTS = [{"name","token","chat"}, ...] وكل بوت بياخد جزء من الأجزاء بالتناوب،
+// وكل بوت عنده 20 رسالة في الدقيقة، فالأجزاء بتتوزع عشان الوقت يقصر بدل ما كله يصطف ورا بوت واحد.
+function tgBots() {
+  let list = [];
+  if (process.env.TG_BOTS) {
+    try {
+      const a = JSON.parse(process.env.TG_BOTS);
+      if (Array.isArray(a)) list = a.map((x, i) => ({ name: String((x && x.name) || ("b" + i)), token: String((x && x.token) || ""), chat: String((x && x.chat) || "") })).filter((x) => x.token);
+    } catch (e) { list = []; }
+  }
+  if (!list.length && process.env.TG_BOT_TOKEN) list = [{ name: "b0", token: process.env.TG_BOT_TOKEN, chat: String(process.env.TG_CHAT_ID || "") }];
+  return list;
+}
+
+const TG_PART = 18874368; // 18 MiB: أكبر من كده البوت مش بيقدر يقرا الملف تاني (حد getFile = 20 MB)
+
+async function tgSendDoc(bot, name, buf) {
+  const fd = new FormData();
+  fd.append("chat_id", bot.chat);
+  fd.append("document", new Blob([buf]), name);
+  const r = await fetch(`https://api.telegram.org/bot${bot.token}/sendDocument`, { method: "POST", body: fd });
+  const j = await r.json().catch(() => ({}));
+  if (!j.ok) throw new Error(`sendDocument ${name} via ${bot.name}: ${j.error_code || r.status} ${j.description || ""}`.trim());
+  return j.result.document.file_id;
+}
+
+// إثبات إن النسخة مقروءة من مكان تاني (تليجرام) قبل أي حذف
+async function tgVerify(bot, fid, expect) {
+  const j = await (await fetch(`https://api.telegram.org/bot${bot.token}/getFile?file_id=${encodeURIComponent(fid)}`)).json().catch(() => ({}));
+  if (!j.ok) throw new Error(`getFile via ${bot.name}: ${j.error_code || "?"} ${j.description || ""}`.trim());
+  if (expect && j.result.file_size && j.result.file_size !== expect) throw new Error(`getFile size ${j.result.file_size} != ${expect}`);
+  return j.result.file_size || 0;
+}
+
+// كل بوت بيرفع أجزاءه بالترتيب، ومعدل 20 رسالة/دقيقة لكل بوت+قناة، فبنفصل كل إرسال عن اللي بعده
+const TG_GAP_MS = parseInt(process.env.TG_GAP_MS || "3200", 10);
+
+async function tgUploadAll(bots, parts) {
+  const per = bots.map(() => []);
+  parts.forEach((pt, i) => per[i % bots.length].push({ i, pt }));
+  const out = [];
+  const work = per.map(async (mine, bi) => {
+    const bot = bots[bi];
+    let last = 0;
+    for (const { i, pt } of mine) {
+      const buf = Buffer.from(pt.t, "utf8");
+      const wait = last + TG_GAP_MS - Date.now();
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      const fid = await tgSendDoc(bot, pt.n, buf);
+      last = Date.now();
+      const size = await tgVerify(bot, fid, buf.length);
+      out[i] = { i: i + 1, bot: bi, name: pt.n, file_id: fid, size, sha256: crypto.createHash("sha256").update(buf).digest("hex") };
+    }
+  });
+  await Promise.all(work);
+  return out;
+}
+
 // نسخ مباشر لقاعدة Firestore بديلة (مشروعك التاني). بيشتغل بس لو سر ALT_FIREBASE_SERVICE_ACCOUNT موجود
 async function replicateAlt(srcDb) {
   const alt = admin.initializeApp({ credential: admin.credential.cert(JSON.parse(process.env.ALT_FIREBASE_SERVICE_ACCOUNT)) }, "alt");
@@ -93,23 +152,49 @@ async function replicateAlt(srcDb) {
     const d = new Date(now);
     const p = (n) => String(n).padStart(2, "0");
     const base = `${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}-${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}`;
-    // تقسيم تلقائي: لو النسخة كبيرة بتتقسم لأجزاء (NAME.p001.enc ...) بدون حد أعلى لعدد الأجزاء
-    const PART = parseInt(process.env.PART_CHARS || "30000000", 10);
-    const parts = text.length <= PART ? [{ n: base + ".enc", t: text }] : [];
-    for (let i = 0; parts.length === 0 || (i * PART < text.length && text.length > PART); i++) {
-      if (i * PART >= text.length) break;
-      parts.push({ n: `${base}.p${String(i + 1).padStart(3, "0")}.enc`, t: text.slice(i * PART, (i + 1) * PART) });
-    }
+    // كل جزء بيتحسب بـ 18 MiB عشان البوت يقدر يقراه تاني، والتقسيم مش بيتحكم فيه حجم النسخة
+    const PART = TG_PART;
+    const parts = [];
+    if (text.length <= PART) parts.push({ n: base + ".enc", t: text });
+    else for (let i = 0; i * PART < text.length; i++) parts.push({ n: `${base}.p${String(i + 1).padStart(3, "0")}.enc`, t: text.slice(i * PART, (i + 1) * PART) });
     for (const pt of parts) fs.writeFileSync("backups/" + pt.n, pt.t);
     const name = base + (parts.length > 1 ? ".p001.enc" : ".enc");
     status.name = name; status.lastUpload = now; status.parts = parts.length;
-    const baseOf = (f) => f.replace(/\.p\d{3}\.enc$/, "").replace(/\.enc$/, "");
-    const bases = [...new Set(fs.readdirSync("backups").filter((f) => f.endsWith(".enc")).map(baseOf))].sort();
-    const drop = new Set(bases.slice(0, Math.max(0, bases.length - KEEP)));
-    fs.readdirSync("backups").filter((f) => f.endsWith(".enc") && drop.has(baseOf(f))).forEach((f) => fs.unlinkSync("backups/" + f));
+    const wholeSha = crypto.createHash("sha256").update(Buffer.from(text, "utf8")).digest("hex");
+
+    // ---- 1) تليجرام: المخزن الأساسي. مفيش رفع على GitHub أو GitLab جديد
+    const errs = [];
+    const bots = tgBots();
+    let up = [];
+    let ref = "";
+    let tgOk = false;
+    try {
+      if (!bots.length) throw new Error("مفيش بوت تليجرام مضبوط (TG_BOTS أو TG_BOT_TOKEN)");
+      up = await tgUploadAll(bots, parts);
+      if (up.length !== parts.length || up.some((x) => !x)) throw new Error("بعض الأجزاء ما اترفعتش");
+      const manifest = { v: 2, name: base, size: Buffer.byteLength(text), part: PART, sha256: wholeSha, parts: up, at: now };
+      const mfid = await tgSendDoc(bots[0], base + ".tgmanifest.json", Buffer.from(JSON.stringify(manifest), "utf8"));
+      await tgVerify(bots[0], mfid, 0);
+      ref = `tg://${bots[0].chat}/m:${mfid}`;
+      tgOk = true;
+      status.dest["telegram"] = { ok: true, at: now, ref, parts: up.length, bots: bots.length };
+    } catch (e) {
+      status.dest["telegram"] = { ok: false, at: now, err: String(e.message) };
+      errs.push("telegram: " + String(e.message));
+    }
+
+    // ---- 2) مستند التوجيه: آخر نسخة، مكانها، وبصمتها (التطبيق بيقرأ ده للاستعادة)
+    const latest = { v: 1, name: base, at: now, sig, size: Buffer.byteLength(text), sha256: wholeSha, ref, verified: tgOk, parts: up.filter(Boolean) };
+    fs.writeFileSync("backups/latest.json", JSON.stringify(latest, null, 2));
+    let idx = [];
+    try { idx = JSON.parse(fs.readFileSync("backups/index.json", "utf8")); } catch (e) {}
+    if (!Array.isArray(idx)) idx = [];
+    if (tgOk) {
+      idx = [{ name: base, at: now, sig, sha256: wholeSha, ref, parts: up.length, verified: true }, ...idx.filter((x) => x && x.name !== base)].slice(0, 200);
+      fs.writeFileSync("backups/index.json", JSON.stringify(idx, null, 2));
+    }
 
     // أماكن إضافية (اختيارية): كل مكان فشله ما يوقفش الباقي، لكن بيتسجل ويفشّل الـ workflow في الآخر عشان توصلك رسالة
-    const errs = [];
     const extraRepos = (process.env.EXTRA_GITHUB_REPOS || "").split(",").map((s) => s.trim()).filter(Boolean);
     for (const r of extraRepos) {
       try { for (const pt of parts) await pushGithub(r, process.env.EXTRA_GITHUB_TOKEN, pt.n, pt.t); status.dest[r] = { ok: true, at: now }; }
@@ -124,8 +209,22 @@ async function replicateAlt(srcDb) {
       try { const c = await replicateAlt(db); status.dest["alt-firestore"] = { ok: true, at: now, docs: c }; }
       catch (e) { status.dest["alt-firestore"] = { ok: false, at: now, err: String(e.message) }; errs.push("alt-firestore: " + String(e.message)); }
     }
+    // ---- 3) التنضيف: بنحذف النسخة المحلية بس لما نفس البصمة تكون متأكد إنها مقروءة من مكان تاني.
+    // القاعدة: مفيش حذف لأي نسخة مش مثبت إن ليها نسخة مقروءة بنفس sha256. النسخ القديمة اللي
+    // اترفعت قبل تليجرام ما دخلت الخدمة مالهاش سجل هنا، فبتفضل زي ما هي ومش بتتمسح.
+    const verified = new Set(idx.filter((x) => x && x.verified).map((x) => x.sha256));
+    if (tgOk) verified.add(wholeSha);
+    const baseOf = (f) => f.replace(/\.p\d{3}\.enc$/, "").replace(/\.enc$/, "");
+    let removed = 0;
+    for (const f of fs.readdirSync("backups").filter((x) => x.endsWith(".enc"))) {
+      const b = baseOf(f);
+      const e = idx.find((x) => x && x.name === b);
+      const sha = b === base ? wholeSha : (e && e.verified ? e.sha256 : null);
+      if (sha && verified.has(sha)) { fs.unlinkSync("backups/" + f); removed++; }
+    }
+    status.janitor = { removed, kept: fs.readdirSync("backups").filter((x) => x.endsWith(".enc")).length };
     if (errs.length) { status.ok = false; status.err = errs.join("; "); }
-    console.log("saved", name, out.titles.length, "titles");
+    console.log("saved", name, out.titles.length, "titles", tgOk ? ("tg " + ref) : "tg FAILED");
   } else {
     console.log("no change since last backup");
   }

@@ -34,6 +34,9 @@ jobs:
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+          TG_BOTS: ${{ secrets.TG_BOTS }}
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
           EXTRA_GITHUB_REPOS: ${{ secrets.EXTRA_GITHUB_REPOS }}
           EXTRA_GITHUB_TOKEN: ${{ secrets.EXTRA_GITHUB_TOKEN }}
           GITLAB_PROJECT: ${{ secrets.GITLAB_PROJECT }}
