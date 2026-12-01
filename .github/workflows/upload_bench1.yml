@@ -1,0 +1,64 @@
+name: upload_bench
+on:
+  push:
+    branches: [upload-bench-1]
+permissions:
+  contents: read
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      - name: sustained upload, 18 MiB parts across the configured bots
+        env:
+          TG_BOTS: ${{ secrets.TG_BOTS }}
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          PARTS: '12'
+        run: |
+          node --input-type=module -e '
+          import crypto from "node:crypto";
+          const bots = (() => {
+            let l = [];
+            if (process.env.TG_BOTS) { try { const a = JSON.parse(process.env.TG_BOTS); if (Array.isArray(a)) l = a.filter((x) => x && x.token); } catch {} }
+            if (!l.length && process.env.TG_BOT_TOKEN) l = [{ name: "b0", token: process.env.TG_BOT_TOKEN, chat: process.env.TG_CHAT_ID }];
+            return l.slice(0, 1);
+          })();
+          if (!bots.length) { console.log("NO_BOTS"); process.exit(1); }
+          const PART = 18874368, N = parseInt(process.env.PARTS || "12", 10), GAP = 3200;
+          console.log(`bots=${bots.length} parts=${N} part_size=${PART} total_mib=${(N * PART / 1048576).toFixed(0)}`);
+          const data = crypto.randomBytes(PART);
+          const sent = [];
+          async function send(bot, i) {
+            const fd = new FormData();
+            fd.append("chat_id", bot.chat);
+            fd.append("document", new Blob([data]), `bench${i}.bin`);
+            const r = await fetch(`https://api.telegram.org/bot${bot.token}/sendDocument`, { method: "POST", body: fd });
+            const j = await r.json().catch(() => ({}));
+            if (!j.ok) throw new Error(`${bot.name} ${j.error_code} ${j.description}`);
+            return j.result.message_id;
+          }
+          const per = bots.map(() => []);
+          for (let i = 0; i < N; i++) per[i % bots.length].push(i);
+          const t0 = Date.now();
+          const work = per.map(async (mine, bi) => {
+            let last = 0;
+            for (const i of mine) {
+              const wait = last + GAP - Date.now();
+              if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+              try { sent.push({ bot: bots[bi], mid: await send(bots[bi], i) }); } catch (e) { console.log("FAIL", String(e.message)); }
+              last = Date.now();
+            }
+          });
+          await Promise.all(work);
+          const dt = (Date.now() - t0) / 1000;
+          const mib = sent.length * PART / 1048576;
+          console.log(`RESULT parts_ok=${sent.length}/${N} seconds=${dt.toFixed(1)} MiB=${mib.toFixed(0)} MiB_per_min=${(mib / dt * 60).toFixed(1)} parts_per_min=${(sent.length / dt * 60).toFixed(1)}`);
+          for (const s of sent) {
+            try { await fetch(`https://api.telegram.org/bot${s.bot.token}/deleteMessage`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chat_id: s.bot.chat, message_id: s.mid }) }); } catch {}
+          }
+          console.log("cleaned", sent.length);
+          '
