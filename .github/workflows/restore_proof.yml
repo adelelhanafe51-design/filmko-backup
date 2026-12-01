@@ -14,14 +14,14 @@ jobs:
       - name: download from Telegram through the worker and decrypt
         env:
           BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
-          ALT_KEY: AIzaSyBy7otFBjnLrEY0GTDBC1V2RW0GX7HdxhQ
+          MAIN_KEY: AIzaSyDlEh6-H-kMIFcMGPmw-KTml1LMVAy1-FU
         run: |
           node --input-type=module -e '
           import crypto from "node:crypto";
           import fs from "node:fs";
           const latest = JSON.parse(fs.readFileSync("backups/latest.json", "utf8"));
           console.log("latest:", latest.name, "ref:", latest.ref.slice(0, 40) + "…", "parts:", latest.parts.length);
-          const tr = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${process.env.ALT_KEY}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ returnSecureToken: true }) });
+          const tr = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${process.env.MAIN_KEY}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ returnSecureToken: true }) });
           const tj = await tr.json();
           if (!tj.idToken) { console.log("TOKEN FAIL", JSON.stringify(tj).slice(0, 200)); process.exit(1); }
           const u = `https://filmko-cron.maser0000000.workers.dev/s?ref=${encodeURIComponent(latest.ref)}&t=${tj.idToken}`;
