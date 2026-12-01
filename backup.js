@@ -130,6 +130,8 @@ async function replicateAlt(srcDb) {
     console.log("no change since last backup");
   }
   fs.writeFileSync("backups/status.json", JSON.stringify(status));
+  // حالة آخر تشغيل في Firestore عشان لوحة الأدمن تعرضها (hub/backup_run)
+  try { await db.doc("hub/backup_run").set({ at: Date.now(), ok: !!status.ok, name: status.name || "", parts: status.parts || 0, err: String(status.err || "").slice(0, 300) }); } catch (e) { console.error("backup_run write failed: " + e.message); }
   if (!status.ok) { console.error(status.err); process.exit(1); }
 })().catch((e) => {
   console.error(e);
