@@ -32,6 +32,9 @@ service cloud.firestore {
       allow read, write: if isAdmin();
     }
 
+    // مهام التهيئة (الأدمن بس)
+    match /prepjobs/{id} { allow read, write: if isAdmin(); }
+
     match /notifications/{id} {
       allow read, create: if isAdmin();
     }
