@@ -1,0 +1,48 @@
+name: restore_proof
+on:
+  push:
+    branches: [restore-proof2]
+permissions:
+  contents: read
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      - name: download from Telegram through the worker and decrypt
+        env:
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+          MAIN_KEY: AIzaSyDlEh6-H-kMIFcMGPmw-KTml1LMVAy1-FU
+        run: |
+          node --input-type=module -e '
+          import crypto from "node:crypto";
+          import fs from "node:fs";
+          const latest = JSON.parse(fs.readFileSync("backups/latest.json", "utf8"));
+          console.log("latest:", latest.name, "ref:", latest.ref.slice(0, 40) + "…", "parts:", latest.parts.length);
+          const tr = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${process.env.MAIN_KEY}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ returnSecureToken: true }) });
+          const tj = await tr.json();
+          if (!tj.idToken) { console.log("TOKEN FAIL", JSON.stringify(tj).slice(0, 200)); process.exit(1); }
+          const u = `https://filmko-cron.maser0000000.workers.dev/s?ref=${encodeURIComponent(latest.ref)}&t=${tj.idToken}`;
+          const r = await fetch(u);
+          console.log("worker /s:", r.status, r.headers.get("content-length"));
+          if (!r.ok) { console.log("BODY", (await r.text()).slice(0, 200)); process.exit(1); }
+          const buf = Buffer.from(await r.arrayBuffer());
+          const sha = crypto.createHash("sha256").update(buf).digest("hex");
+          console.log("bytes:", buf.length, "expected:", latest.size, "match:", buf.length === latest.size);
+          console.log("sha256:", sha === latest.sha256 ? "MATCH" : "MISMATCH " + sha);
+          if (sha !== latest.sha256) process.exit(1);
+          const pass = process.env.BACKUP_PASSPHRASE;
+          if (!pass) { console.log("NO_PASSPHRASE_SECRET: transport verified, decryption not attempted"); process.exit(0); }
+          const all = Buffer.from(buf.toString("utf8"), "base64");
+          const salt = all.subarray(0, 16), iv = all.subarray(16, 28), rest = all.subarray(28);
+          const ct = rest.subarray(0, rest.length - 16), tag = rest.subarray(rest.length - 16);
+          const key = crypto.pbkdf2Sync(Buffer.from(pass, "utf8"), salt, 200000, 32, "sha256");
+          const d = crypto.createDecipheriv("aes-256-gcm", key, iv);
+          d.setAuthTag(tag);
+          const plain = Buffer.concat([d.update(ct), d.final()]).toString("utf8");
+          const obj = JSON.parse(plain);
+          console.log("DECRYPT OK titles:", (obj.titles || []).length, "collections:", Object.keys(obj).join(","));
+          console.log("first title id:", ((obj.titles || [])[0] || {}).id || "-");
+          '
