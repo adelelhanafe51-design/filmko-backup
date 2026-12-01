@@ -1,0 +1,81 @@
+name: migrate_old
+on:
+  push:
+    branches: [migrate-old]
+permissions:
+  contents: write
+jobs:
+  move:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      - name: move every old .enc from the repo to the channel, verify, then drop it from the repo
+        env:
+          TG_BOTS: ${{ secrets.TG_BOTS }}
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+        run: |
+          node --input-type=module -e '
+          import crypto from "node:crypto";
+          import fs from "node:fs";
+          const bots = (() => {
+            let l = [];
+            if (process.env.TG_BOTS) { try { const a = JSON.parse(process.env.TG_BOTS); if (Array.isArray(a)) l = a.filter((x) => x && x.token); } catch {} }
+            if (!l.length && process.env.TG_BOT_TOKEN) l = [{ name: "b0", token: process.env.TG_BOT_TOKEN, chat: process.env.TG_CHAT_ID }];
+            return l;
+          })();
+          if (!bots.length) { console.log("NO_BOTS"); process.exit(1); }
+          const dir = "backups";
+          let idx = [];
+          try { idx = JSON.parse(fs.readFileSync(dir + "/index.json", "utf8")); } catch {}
+          if (!Array.isArray(idx)) idx = [];
+          const files = fs.readdirSync(dir).filter((f) => f.endsWith(".enc")).sort();
+          console.log("enc files in repo:", files.length);
+          let moved = 0, failed = 0, bi = 0;
+          async function send(bot, name, buf) {
+            const fd = new FormData();
+            fd.append("chat_id", bot.chat);
+            fd.append("document", new Blob([buf]), name);
+            const r = await fetch(`https://api.telegram.org/bot${bot.token}/sendDocument`, { method: "POST", body: fd });
+            const j = await r.json().catch(() => ({}));
+            if (!j.ok) throw new Error(`${j.error_code} ${j.description}`);
+            return j.result.document.file_id;
+          }
+          async function verify(bot, fid, expect) {
+            const j = await (await fetch(`https://api.telegram.org/bot${bot.token}/getFile?file_id=${encodeURIComponent(fid)}`)).json().catch(() => ({}));
+            if (!j.ok) throw new Error("getFile " + (j.error_code || "?"));
+            if (expect && j.result.file_size && j.result.file_size !== expect) throw new Error("size " + j.result.file_size + " != " + expect);
+            return j.result.file_size || 0;
+          }
+          for (const f of files) {
+            const bot = bots[bi++ % bots.length];
+            const buf = fs.readFileSync(dir + "/" + f);
+            const sha = crypto.createHash("sha256").update(buf).digest("hex");
+            try {
+              const fid = await send(bot, f, buf);
+              await verify(bot, fid, buf.length);
+              const base = f.replace(/\.p\d{3}\.enc$/, "").replace(/\.enc$/, "");
+              const entry = { name: base, at: Date.now(), sha256: sha, ref: `tg://${bot.chat}/${fid}`, parts: 1, verified: true, migrated: f };
+              idx = [entry, ...idx.filter((x) => !(x && x.name === base && x.sha256 === sha))].slice(0, 300);
+              fs.unlinkSync(dir + "/" + f);
+              moved++;
+              console.log("moved", f, "->", entry.ref.slice(0, 34) + "…");
+            } catch (e) {
+              failed++;
+              console.log("KEPT", f, "because", String(e.message));
+            }
+            await new Promise((r) => setTimeout(r, 3200));
+          }
+          fs.writeFileSync(dir + "/index.json", JSON.stringify(idx, null, 2));
+          const left = fs.readdirSync(dir).filter((x) => x.endsWith(".enc")).length;
+          console.log(`RESULT moved=${moved} failed=${failed} remaining_enc=${left}`);
+          '
+      - name: commit the index and the removals
+        run: |
+          git config user.name "filmko-backup"
+          git config user.email "backup@users.noreply.github.com"
+          git add -A backups
+          git diff --cached --quiet || git commit -m "backups: old copies moved to the Telegram channel, repo keeps only the pointer and the index"
+          git push
