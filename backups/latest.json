@@ -1,20 +1,20 @@
 {
   "v": 1,
-  "name": "20261201-235628",
-  "at": 1796169388951,
-  "sig": "fcb7652f247a23dfe026285553932955a1061ec5f5d5adbbb2e5c5d98207d1d6",
-  "size": 127904,
-  "sha256": "eae00a498497d97a1751d7b49dc616e3721ebb1906e7dd78f1a7579cf2da24af",
-  "ref": "tg://-1005966164112/m:BQACAgQAAyEGAAMBY5xwkAADemsPXq7TyXVvz-qejudD_kVt5uPfAAJEJAAChqWAUA9OaPYN5QYXPQQ",
+  "name": "20261202-010054",
+  "at": 1796173254331,
+  "sig": "85415a89d142e804efef5b47bf075dc9a5788d8d21ae9be180017ae5ff9f8a63",
+  "size": 65348,
+  "sha256": "55dbff26eb34c829a8d338dc66b128848377564e2761d9ce1ad7bc21a3c81227",
+  "ref": "tg://-1005966164112/m:BQACAgQAAyEGAAMBY5xwkAACAZdrD23HqreSyt2me5rlVsmlWhhq7QACYiUAAoalgFCFY7hQiaZTNT0E",
   "verified": true,
   "parts": [
     {
       "i": 1,
       "bot": 0,
-      "name": "20261201-235628.enc",
-      "file_id": "BQACAgQAAyEGAAMBY5xwkAADeWsPXq0B8wGlJEltjQYNpLUfcYd_AAJDJAAChqWAUI-fXemeILE5PQQ",
-      "size": 127904,
-      "sha256": "eae00a498497d97a1751d7b49dc616e3721ebb1906e7dd78f1a7579cf2da24af"
+      "name": "20261202-010054.enc",
+      "file_id": "BQACAgQAAyEGAAMBY5xwkAACAZZrD23GTHzaqFRDkSgQ84oULDx8iQACYSUAAoalgFBTIqyhrLpEjD0E",
+      "size": 65348,
+      "sha256": "55dbff26eb34c829a8d338dc66b128848377564e2761d9ce1ad7bc21a3c81227"
     }
   ]
 }
